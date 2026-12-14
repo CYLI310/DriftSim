@@ -3,7 +3,8 @@ a software-in-the-loop check in DriftSim and a test in BeamNG.
 
     driftsim-drive --model rl_runs/<run>/final --car sim --grip 0.4 --seconds 10
     driftsim-drive --model final --car beamng --beamng-home "C:/BeamNG.tech.v0.39" --vehicle etk800
-    driftsim-drive --model final --car mypackage.mycar:MyCar           # your hardware driver
+    driftsim-drive --model final --car rc --beta 30 --speed 1.5        # the real car (firmware/driftcar)
+    driftsim-drive --model final --car mypackage.mycar:MyCar           # your own hardware driver
 
 A car driver implements ``CarInterface``: ``read()`` returns the readings in SI units (see
 ``deploy.runtime``), ``write(steer, throttle)`` sends the filtered commands, ``advance()`` moves a
@@ -62,7 +63,8 @@ class CarInterface:
 
 
 class HardwareCar(CarInterface):
-    """Template for the real car on the Jetson. Fill in your sensor and actuator code, e.g.:
+    """Template for a car of your own design. The ready-made real car is ``deploy.rc_car.RCCar`` (the
+    ESP32-S3 firmware in firmware/driftcar, ``--car rc``); otherwise fill in your sensor and actuator code, e.g.:
 
     * readings: SparkFun OTOS (pip install sparkfun-qwiic-otos) for vel_x / vel_y in the body frame
       (rotate its field-frame velocity by its heading) and gyro_z; an IMU or the OTOS IMU for accel_x /
@@ -295,18 +297,21 @@ def load_car(spec: str, args: argparse.Namespace, meta: dict) -> CarInterface:
                          steer_lock_deg=args.steer_lock_deg, throttle_gain=args.throttle_gain, launch=not args.no_launch,
                          wheel_key=args.wheel_key, gear=args.gear, throttle_mode=args.throttle_mode, assists=args.assists,
                          calibrate=not args.no_calibrate, motor_gains=gains)
+    if spec == "rc":
+        from .rc_car import RCCar, open_link
+        return RCCar(open_link(args.link, args.host, args.port), require_calibrated=not args.uncalibrated)
     if spec == "hardware":
         return HardwareCar()
     mod, _, cls = spec.partition(":")
     if not cls:
-        raise ValueError("--car must be sim, beamng, hardware or module:Class")
+        raise ValueError("--car must be sim, beamng, rc, hardware or module:Class")
     return getattr(importlib.import_module(mod), cls)()
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="driftsim-drive", description="Drive a car (simulated or real) with an exported policy.")
     ap.add_argument("--model", required=True, help="exported model: the <run>/final folder or final_model.zip")
-    ap.add_argument("--car", default="sim", help="sim | beamng | hardware | module:Class")
+    ap.add_argument("--car", default="sim", help="sim | beamng | rc (the real car) | hardware | module:Class")
     ap.add_argument("--seconds", type=float, default=10.0)
     ap.add_argument("--beta", type=float, default=None, help="commanded |sideslip| (deg), hold task")
     ap.add_argument("--speed", type=float, default=None, help="commanded speed (m/s), hold task")
@@ -318,6 +323,12 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--grip-change", default=None, help="FACTOR@SECONDS, e.g. 0.6@5 (a wet patch after 5 s)")
     g.add_argument("--seed", type=int, default=0)
     g.add_argument("--drift-start", action="store_true", help="start in a steady drift instead of parked")
+    r = ap.add_argument_group("rc (the real car, or driftsim-car emulate)")
+    r.add_argument("--link", default=None, help="auto (default: the ESP-NOW bridge on USB, else the car's Wi-Fi "
+                   "192.168.4.1) | espnow[:SERIAL_PORT[@BAUD]] | udp[:HOST[:PORT]]")
+    r.add_argument("--host", default=None, help="the car's IP over Wi-Fi (implies --link udp)")
+    r.add_argument("--port", type=int, default=4210)
+    r.add_argument("--uncalibrated", action="store_true", help="drive although calibrations are missing (shake-down)")
     b = ap.add_argument_group("beamng")
     b.add_argument("--beamng-home", default=None, help="BeamNG.tech (or BeamNG.drive) install folder")
     b.add_argument("--beamng-host", default="localhost")
