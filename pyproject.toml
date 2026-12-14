@@ -24,6 +24,10 @@ gpu = ["torch>=2.4"]
 export = ["onnx", "onnxscript", "onnxruntime"]
 # testing the final model in BeamNG (BeamNG.tech; the Steam BeamNG.drive only in part)
 beamng = ["beamngpy"]
+# the real car through the USB ESP-NOW bridge (firmware/bridge)
+car = ["pyserial>=3.5"]
+# traction control in Assetto Corsa Competizione (Windows: vJoy driver + pygame for the pedal; torch for rl)
+acc = ["pygame", "pyvjoy; sys_platform == 'win32'"]
 
 [project.scripts]
 driftsim-datagen = "rc_drift_sim.datagen.__main__:main"
@@ -31,6 +35,9 @@ driftsim-gui = "rc_drift_sim.app.__main__:main"
 driftsim-train = "rc_drift_sim.rl.ppo:main"
 driftsim-export = "rc_drift_sim.rl.export:main"
 driftsim-drive = "rc_drift_sim.deploy.car_loop:main"
+driftsim-car = "rc_drift_sim.deploy.rc_tools:main"
+driftsim-live = "rc_drift_sim.live.cli:main"
+driftsim-acc = "rc_drift_sim.acc.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["rc_drift_sim*"]

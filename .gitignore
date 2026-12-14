@@ -20,6 +20,10 @@ venv/
 exports/
 rl_runs/
 runs/
+live_runs/
+
+# PlatformIO build output of firmware/
+firmware/.pio/
 
 # example outputs
 examples/output/

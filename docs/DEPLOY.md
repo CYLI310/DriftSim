@@ -8,7 +8,7 @@ The pipeline for the final model:
    of the same network, checked against each other and driven through the on-car runtime in DriftSim.
 3. **Test in BeamNG** (Windows PC): the exact exported model, runtime and safety filter on a car in an
    independent physics engine.
-4. **Drive the real car** with the same runtime on the Jetson, through your hardware driver.
+4. **Drive the real car** with the same runtime, and keep it learning on the car: [REAL_CAR.md](REAL_CAR.md).
 
 Steps 2 to 4 all use `rc_drift_sim.deploy`: `PolicyRuntime` (readings in, filtered commands out, NumPy
 only) and the 50 Hz loop `driftsim-drive`, so what you test is what drives the car.
@@ -210,7 +210,11 @@ identification) before the real run.
 
 ## 4. The real car
 
-Write a driver with three methods (template: `deploy.car_loop.HardwareCar`):
+The ready-made real car is **[REAL_CAR.md](REAL_CAR.md)**: ESP32-S3 firmware for a 1/10 drift car with
+an OTOS and a hall sensor, the calibration tools (`driftsim-car`), the exported policy over Wi-Fi
+(`driftsim-drive --car rc`) and live RL on the car (`driftsim-live`).
+
+For a car of your own design, write a driver with three methods (template: `deploy.car_loop.HardwareCar`):
 
 ```python
 from rc_drift_sim.deploy.car_loop import CarInterface

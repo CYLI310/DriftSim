@@ -49,10 +49,12 @@ policy that drifts on many surfaces and tire conditions and then runs on a real 
 | 2. Surface maps, friction patches, roughness and slopes | **done** ([docs/DESIGN.md](docs/DESIGN.md#5b-surface-maps-simsurface_mappy-milestone-2)) |
 | 3. GPU acceleration (PyTorch on Apple MPS / NVIDIA CUDA) for data generation | **done** (RL env on GPU comes with M4) |
 | 4. Gymnasium environment and drift rewards | **done** ([docs/RL.md](docs/RL.md)) |
-| 5. PPO training, first learned drift | next (a working PPO trainer is included) |
+| 5. PPO training, first learned drift | **done**: beats the LQR drift controller from sensors ([results](docs/RL.md#results-milestone-5)) |
 | 6. Domain randomization, realistic sensors, curriculum | planned (per-car batching is in place) |
 | 7. Mixed-surface tasks and evaluation suite | planned |
-| 8. System identification from real-car logs, ONNX export | planned |
+| Real car: ESP32-S3 firmware, calibration, live RL on the car | **built**, tested against the car emulator ([docs/REAL_CAR.md](docs/REAL_CAR.md)) |
+| Traction control in Assetto Corsa Competizione: PI, grip-map preview, online residual RL (`driftsim-acc`) | **built**, tested on a stand-in car; not yet run against ACC ([docs/ACC.md](docs/ACC.md)) |
+| 8. System identification from real-car logs, ONNX export | planned (ONNX export done) |
 
 ## Install
 
@@ -176,21 +178,36 @@ envs = rl.DriftVectorEnv(1024, rl.EnvConfig(task="track", randomize={...}))   # 
 ```
 
 ```bash
-driftsim-train --task hold --envs 1024 --steps 20000000 --out runs/hold        # PPO
+driftsim-train --task hold --envs 4096 --steps 20e6 --device mps --out runs/hold    # PPO, ~30 min on an M4
 ```
 
-Tasks, observations, rewards, randomization and reference scores: [docs/RL.md](docs/RL.md).
+With the default settings PPO learns to drift from the car's sensors alone. On the reference test it
+scores 532 on `hold` (the model-based LQR drift controller, which reads the true state, scores 480)
+and 733 of 800 on the circle task, with no spins:
+
+<p align="center">
+  <img src="docs/images/m5/learning_curves.png" width="760" alt="PPO learning curves"><br>
+  <img src="docs/images/m5/hold_snapshot.png" width="360" alt="Learned drift">
+  <img src="docs/images/m5/track_snapshot.png" width="360" alt="Learned circle drift"><br>
+  <em>Milestone 5: training curves, the learned donut and the learned drift round a 1.5 m circle.</em>
+</p>
+
+Tasks, observations, rewards, randomization, reference scores and the Milestone 5 results:
+[docs/RL.md](docs/RL.md).
 
 **The final model: safe, self-adapting sliding on unknown low-friction surfaces.** One preset trains
 it (GUI: RL training → Presets, or the command below): a safety filter shared by training and the car,
 a 16-step sensor history with a learned grip estimate, unknown and changing grip, and the best policy
-on a grip sweep kept. Export it, check it in DriftSim and BeamNG, then drive the car (Jetson Orin Nano)
-with the same runtime: [docs/DEPLOY.md](docs/DEPLOY.md).
+on a grip sweep kept. Export it, check it in DriftSim and BeamNG ([docs/DEPLOY.md](docs/DEPLOY.md)), then
+drive the real car and keep it learning live on the floor: ESP32-S3 firmware, calibration tools and live
+RL in [docs/REAL_CAR.md](docs/REAL_CAR.md).
 
 ```bash
 driftsim-train --preset safe-adaptive --device cuda --out rl_runs/final --export   # Jetson or NVIDIA PC
 driftsim-drive --model rl_runs/final/final --car sim --grip 0.4 --grip-change 0.6@5
 driftsim-drive --model final_model.zip --car beamng            # on the Windows PC with BeamNG
+driftsim-car check && driftsim-car calibrate rc                 # the real car (firmware/driftcar)
+driftsim-live --model rl_runs/final --car rc                    # drive it and learn live: http://127.0.0.1:8770
 ```
 
 ## Generate datasets from the command line
@@ -260,17 +277,22 @@ DriftSim/
 │   ├── rl/                Gymnasium environments, rewards, reference controllers, PPO (driftsim-train),
 │   │                      presets, grip-sweep evaluation, final-model export (driftsim-export)
 │   ├── deploy/            on-car runtime, safety filter, 50 Hz loop (driftsim-drive) with DriftSim,
-│   │                      BeamNG and hardware drivers
+│   │                      BeamNG and the real car (rc_car: UDP link; rc_tools: driftsim-car; rc_emulator)
+│   ├── live/              live RL on the car (driftsim-live): real-time actor, PPO learner, dashboard
 │   └── viz/               top-down renderer, animations, time-series plots
+├── firmware/              ESP32-S3 car firmware (PlatformIO / Arduino): sensors, failsafe supervisor, UDP
 ├── examples/              quickstart.py, surface_map.py, batch_export.py, specs/*.json datasets
 ├── scripts/               driftsim-gui.sh (start / stop the GUI), mac/ (DriftSim.app launcher),
 │                          windows/ (DriftSim.exe build, Start DriftSim.bat), bench_devices.py,
-│                          make_figures.py, tune_drift.py, make_param_reference.py, jetson/ (setup)
+│                          make_figures.py, make_rl_figures.py, tune_drift.py, make_param_reference.py,
+│                          jetson/ (setup)
 ├── tests/                 pytest suite
 └── docs/
     ├── DATA_GENERATION.md how to make datasets
     ├── RL.md              the reinforcement-learning environments and trainer
-    ├── DEPLOY.md          Jetson training, export, BeamNG test, driving the real car
+    ├── DEPLOY.md          Jetson training, export, BeamNG test
+    ├── REAL_CAR.md        the real car: parts, wiring, firmware, calibration, live RL
+    ├── ACC.md             traction control in Assetto Corsa Competizione (driftsim-acc)
     ├── PARAMETERS.md      every variable with default, unit and description (generated)
     ├── DESIGN.md          the physics model: conventions, equations, module contracts, findings
     └── images/            figures used here

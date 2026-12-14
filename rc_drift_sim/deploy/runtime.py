@@ -151,9 +151,11 @@ class PolicyRuntime:
             task.append(v * s)
         return np.concatenate([self.hist.reshape(-1), np.asarray(task, dtype=np.float32)])
 
-    def forward(self, obs: np.ndarray) -> tuple[np.ndarray, float | None]:
-        """The network: raw observation (n_obs,) -> (action (2,), grip estimate or None)."""
+    def forward(self, obs: np.ndarray, clip: bool = True) -> tuple[np.ndarray, float | None]:
+        """The network: raw observation (n_obs,) -> (action (2,), grip estimate or None). ``clip=False``
+        returns the policy's unclipped mean (the live learner samples around it)."""
         w = self.w
+        lim = 1.0 if clip else np.inf
         x = np.clip((obs - w["obs_mean"]) * w["obs_inv_std"], -w["obs_clip"], w["obs_clip"])[None]
 
         def mlp(prefix: str, h: np.ndarray) -> np.ndarray:
@@ -169,21 +171,25 @@ class PolicyRuntime:
             g = self.grip_mean + self.grip_std * mlp("est", x)
             gi = (np.clip(g, 0.0, 1.5) - self.grip_mean) / self.grip_std
             a = mlp("actor", np.concatenate([x, gi], axis=1))
-            return np.clip(a[0], -1.0, 1.0), float(g[0, 0])
-        return np.clip(mlp("actor", x)[0], -1.0, 1.0), None
+            return np.clip(a[0], -lim, lim), float(g[0, 0])
+        return np.clip(mlp("actor", x)[0], -lim, lim), None
+
+    def filter(self, action: np.ndarray, sensors: dict, grip: float | None) -> tuple[np.ndarray, float]:
+        """The safety filter on an action (2,) in [-1, 1]: (command to send, override 0..1). Does not
+        advance ``prev`` (``step`` does)."""
+        if not self.safety.enabled:
+            return np.asarray(action, dtype=np.float64), 0.0
+        arr = lambda v: np.array([float(v)])  # noqa: E731
+        out, ov = safety_filter(np, np.asarray(action, dtype=np.float64)[None], self.prev[None], arr(sensors["vel_x"]),
+                                arr(sensors["vel_y"]), arr(sensors["gyro_z"]), None if grip is None else arr(grip),
+                                self.safety, self.steer_max, self.lf)
+        return out[0], float(ov[0])
 
     def step(self, sensors: dict) -> Command:
         t0 = time.perf_counter()
         obs = self.observation(sensors)
         a, grip = self.forward(obs)
-        if self.safety.enabled:
-            arr = lambda v: np.array([float(v)])  # noqa: E731
-            out, ov = safety_filter(np, a[None].astype(np.float64), self.prev[None], arr(sensors["vel_x"]),
-                                    arr(sensors["vel_y"]), arr(sensors["gyro_z"]), None if grip is None else arr(grip),
-                                    self.safety, self.steer_max, self.lf)
-            cmd, override = out[0], float(ov[0])
-        else:
-            cmd, override = np.asarray(a, dtype=np.float64), 0.0
+        cmd, override = self.filter(a, sensors, grip)
         self.prev = np.asarray(cmd, dtype=np.float64)
         self.steps += 1
         return Command(steer=float(cmd[0]), throttle=float(cmd[1]), raw_steer=float(a[0]), raw_throttle=float(a[1]),
